@@ -12,6 +12,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 BACKEND_ROOT = PROJECT_ROOT / "backend"
 
+# Deployed Vercel frontend origins permitted for credentialed CORS requests
+DEFAULT_VERCEL_ORIGINS = (
+    "https://hpmo-p0g3wrt0x-mirai-ffe9.vercel.app",
+    "https://hpmo-app.vercel.app",
+)
+
 # Load project .env first; fall back (without overriding) to research .env if present
 _primary_env = PROJECT_ROOT / ".env"
 if _primary_env.exists():
@@ -164,15 +170,15 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> List[str]:
-        origins: List[str] = []
+        origins: List[str] = list(DEFAULT_VERCEL_ORIGINS)
         for raw in self.cors_origins.split(","):
             cleaned = raw.strip().rstrip("/")
-            if cleaned and cleaned not in origins:
+            if cleaned and cleaned != "*" and cleaned not in origins:
                 origins.append(cleaned)
         if self.frontend_url:
             for raw in self.frontend_url.split(","):
                 cleaned = raw.strip().rstrip("/")
-                if cleaned and cleaned not in origins:
+                if cleaned and cleaned != "*" and cleaned not in origins:
                     origins.append(cleaned)
         return origins
 

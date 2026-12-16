@@ -132,3 +132,62 @@ def test_root_health_and_unhandled_exception_json(test_settings, sample_chroma_r
     assert boom_resp.status_code == 500
     assert boom_resp.json()["error"] == "internal_server_error"
     assert "sensitive internal trace" not in boom_resp.text
+
+
+def test_cors_preflight_and_get_for_vercel_origins(
+    test_settings, sample_chroma_records, temp_history_store
+):
+    from app.core.config import get_settings
+    from app.services.analytics_service import AnalyticsService, get_analytics_service
+    from app.services.llm_service import get_llm_service
+    from app.services.vector_store_service import get_vector_store_service
+
+    app = create_app()
+    fake_store = FakeLangChainChroma(sample_chroma_records)
+    vs_service = VectorStoreService(settings=test_settings, vector_store=fake_store)
+    analytics_service = AnalyticsService(
+        settings=test_settings,
+        vector_store_service=vs_service,
+        history_store=temp_history_store,
+    )
+
+    app.dependency_overrides[get_settings] = lambda: test_settings
+    app.dependency_overrides[get_vector_store_service] = lambda: vs_service
+    app.dependency_overrides[get_llm_service] = lambda: LLMService(settings=test_settings)
+    app.dependency_overrides[get_analytics_service] = lambda: analytics_service
+
+    client = TestClient(app)
+    vercel_origins = (
+        "https://hpmo-p0g3wrt0x-mirai-ffe9.vercel.app",
+        "https://hpmo-app.vercel.app",
+    )
+
+    for origin in vercel_origins:
+        for path in ("/api/dashboard", "/api/health"):
+            preflight = client.options(
+                path,
+                headers={
+                    "Origin": origin,
+                    "Access-Control-Request-Method": "GET",
+                    "Access-Control-Request-Headers": "content-type,accept",
+                },
+            )
+            assert preflight.status_code == 200
+            assert preflight.headers.get("access-control-allow-origin") == origin
+            assert preflight.headers.get("access-control-allow-credentials") == "true"
+
+        for endpoint in ("/health", "/api/health", "/api/dashboard"):
+            resp = client.get(endpoint, headers={"Origin": origin})
+            assert resp.status_code == 200
+            assert resp.headers.get("access-control-allow-origin") == origin
+            assert resp.headers.get("access-control-allow-credentials") == "true"
+
+    disallowed = client.options(
+        "/api/dashboard",
+        headers={
+            "Origin": "https://untrusted.example.com",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert disallowed.status_code == 400
+    assert disallowed.headers.get("access-control-allow-origin") is None
