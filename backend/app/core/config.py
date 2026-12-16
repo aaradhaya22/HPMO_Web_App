@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from dotenv import load_dotenv
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Minor Project root (backend/app/core/config.py -> ../../..)
@@ -30,6 +30,7 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
+        populate_by_name=True,
     )
 
     # Application
@@ -37,8 +38,11 @@ class Settings(BaseSettings):
     app_version: str = "1.0.0"
     api_host: str = "0.0.0.0"
     api_port: int = 8000
+    port: Optional[int] = Field(default=None)
     log_level: str = "INFO"
     cors_origins: str = "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173"
+    frontend_url: Optional[str] = Field(default=None)
+    cors_origin_regex: Optional[str] = Field(default=None)
 
     # LLM Configuration
     llm_provider: str = Field(default="google_genai")
@@ -48,23 +52,32 @@ class Settings(BaseSettings):
     llm_max_tokens: int = Field(default=2500, ge=256, le=8192)
     llm_base_url: Optional[str] = Field(default=None)
 
+    llm_api_key: Optional[str] = Field(default=None)
     google_api_key: Optional[str] = Field(default=None)
     google_api_key_1: Optional[str] = Field(default=None)
     openai_api_key: Optional[str] = Field(default=None)
 
     # ChromaDB & Knowledge Base Paths
     chroma_collection_name: str = Field(default="hpmo_jobs_pilot_1000")
+    collection_name: Optional[str] = Field(default=None)
     chroma_persist_directory: str = Field(
-        default="../HPMO/Gen AI Exp/vectorstore/chroma_db"
+        default="./backend/data/chroma_db"
     )
+    chroma_auto_restore: bool = Field(default=False)
+    chroma_bundle_path: str = Field(
+        default="./backend/data/knowledge_base/chroma_db_bundle.tar.gz"
+    )
+    chroma_archive_url: Optional[str] = Field(default=None)
+    chroma_expected_min_records: int = Field(default=1, ge=1)
+
     knowledge_base_csv_path: str = Field(
-        default="../HPMO/Gen AI Exp/data/processed/hpmo_processed_knowledge_base.csv"
+        default="./backend/data/knowledge_base/hpmo_processed_knowledge_base.csv"
     )
     validation_csv_path: str = Field(
-        default="../HPMO/Gen AI Exp/data/processed/hpmo_processed_validation_data.csv"
+        default="./backend/data/knowledge_base/hpmo_processed_validation_data.csv"
     )
     heldout_results_path: str = Field(
-        default="../HPMO/Gen AI Exp/results/heldout_validation_results.txt"
+        default="./backend/data/knowledge_base/heldout_validation_results.txt"
     )
 
     # Retrieval Settings
@@ -101,31 +114,67 @@ class Settings(BaseSettings):
             )
         return normalized
 
+    @model_validator(mode="after")
+    def apply_cloud_aliases(self) -> "Settings":
+        """Support COLLECTION_NAME and PORT aliases without breaking direct Settings kwargs."""
+        if self.collection_name and self.collection_name.strip():
+            # Apply COLLECTION_NAME when CHROMA_COLLECTION_NAME was left at default
+            if (
+                "chroma_collection_name" not in self.model_fields_set
+                or self.chroma_collection_name == "hpmo_jobs_pilot_1000"
+            ):
+                self.chroma_collection_name = self.collection_name.strip()
+        if self.port is not None and "api_port" not in self.model_fields_set:
+            self.api_port = self.port
+        return self
+
+    @staticmethod
+    def _clean_secret(candidate: Optional[str]) -> Optional[str]:
+        if (
+            candidate
+            and candidate.strip()
+            and "your_" not in candidate.lower()
+            and not candidate.strip().lower().startswith("replace_")
+        ):
+            return candidate.strip()
+        return None
+
+    @property
+    def effective_llm_api_key(self) -> Optional[str]:
+        """Return generic LLM_API_KEY if configured."""
+        return self._clean_secret(self.llm_api_key)
+
     @property
     def effective_google_api_key(self) -> Optional[str]:
-        """Preserve compatibility with both GOOGLE_API_KEY and GOOGLE_API_KEY_1."""
-        for candidate in (self.google_api_key, self.google_api_key_1):
-            if candidate and candidate.strip() and "your_" not in candidate.lower():
-                return candidate.strip()
+        """Preserve compatibility with GOOGLE_API_KEY, GOOGLE_API_KEY_1, and LLM_API_KEY."""
+        for candidate in (self.google_api_key, self.google_api_key_1, self.llm_api_key):
+            cleaned = self._clean_secret(candidate)
+            if cleaned is not None:
+                return cleaned
         return None
 
     @property
     def effective_openai_api_key(self) -> Optional[str]:
-        if (
-            self.openai_api_key
-            and self.openai_api_key.strip()
-            and "your_" not in self.openai_api_key.lower()
-        ):
-            return self.openai_api_key.strip()
+        """Preserve compatibility with OPENAI_API_KEY and LLM_API_KEY."""
+        for candidate in (self.openai_api_key, self.llm_api_key):
+            cleaned = self._clean_secret(candidate)
+            if cleaned is not None:
+                return cleaned
         return None
 
     @property
     def cors_origins_list(self) -> List[str]:
-        return [
-            origin.strip()
-            for origin in self.cors_origins.split(",")
-            if origin.strip()
-        ]
+        origins: List[str] = []
+        for raw in self.cors_origins.split(","):
+            cleaned = raw.strip().rstrip("/")
+            if cleaned and cleaned not in origins:
+                origins.append(cleaned)
+        if self.frontend_url:
+            for raw in self.frontend_url.split(","):
+                cleaned = raw.strip().rstrip("/")
+                if cleaned and cleaned not in origins:
+                    origins.append(cleaned)
+        return origins
 
     def resolve_path(self, raw_path: str) -> Path:
         path = Path(raw_path)
@@ -136,6 +185,10 @@ class Settings(BaseSettings):
     @property
     def chroma_dir_path(self) -> Path:
         return self.resolve_path(self.chroma_persist_directory)
+
+    @property
+    def chroma_bundle_file(self) -> Path:
+        return self.resolve_path(self.chroma_bundle_path)
 
     @property
     def kb_csv_file(self) -> Path:

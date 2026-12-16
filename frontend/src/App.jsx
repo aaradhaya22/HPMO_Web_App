@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 
-import { hpmoApi } from './api/client';
+import { hpmoApi, subscribeBackendStatus } from './api/client';
 import Layout from './components/Layout';
 import AboutPage from './pages/AboutPage';
 import AnalyticsPage from './pages/AnalyticsPage';
@@ -12,6 +12,7 @@ import ResultsPage from './pages/ResultsPage';
 export default function App() {
   const [activePage, setActivePage] = useState('dashboard');
   const [health, setHealth] = useState(null);
+  const [wakingUp, setWakingUp] = useState(false);
   const [latestRecommendation, setLatestRecommendation] = useState(null);
 
   const refreshHealth = useCallback(async () => {
@@ -20,7 +21,7 @@ export default function App() {
       setHealth(res);
     } catch (_err) {
       setHealth({
-        status: 'degraded',
+        status: 'unreachable',
         chromadb_connected: false,
         collection_name: 'hpmo_jobs_pilot_1000',
         indexed_records: 0,
@@ -29,13 +30,16 @@ export default function App() {
         llm_provider: 'unknown',
         llm_model: 'unavailable',
         llm_configured: false,
-        message: 'Backend server unreachable',
+        message: 'Backend server unreachable or waking up',
       });
     }
   }, []);
 
   useEffect(() => {
     refreshHealth();
+    return subscribeBackendStatus((state) => {
+      setWakingUp(state.wakingUp);
+    });
   }, [refreshHealth]);
 
   const handleRecommendationReady = (result) => {
@@ -92,6 +96,7 @@ export default function App() {
       activePage={activePage}
       onNavigate={setActivePage}
       health={health}
+      wakingUp={wakingUp}
       onRefreshHealth={refreshHealth}
     >
       {renderPage()}

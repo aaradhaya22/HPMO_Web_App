@@ -2,20 +2,27 @@
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request, status
+from fastapi import Depends, FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api.routes import router as api_router
-from app.core.config import get_settings
+from app.api.routes import get_health, router as api_router
+from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging, get_logger
+from app.schemas.analytics import HealthResponse
 from app.services.llm_service import (
     LLMResponseParseError,
+    LLMService,
     LLMTimeoutError,
     LLMUnavailableError,
+    get_llm_service,
 )
-from app.services.vector_store_service import KnowledgeBaseUnavailableError, get_vector_store_service
+from app.services.vector_store_service import (
+    KnowledgeBaseUnavailableError,
+    VectorStoreService,
+    get_vector_store_service,
+)
 
 settings = get_settings()
 configure_logging(settings.log_level)
@@ -49,9 +56,10 @@ async def lifespan(_app: FastAPI):
 
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application instance."""
+    runtime_settings = get_settings()
     app = FastAPI(
-        title=settings.app_name,
-        version=settings.app_version,
+        title=runtime_settings.app_name,
+        version=runtime_settings.app_version,
         description=(
             "Enterprise HPC Memory Optimization platform combining structured RAG retrieval "
             "over historical Slurm workloads in ChromaDB with LLM-based memory reasoning."
@@ -63,7 +71,8 @@ def create_app() -> FastAPI:
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.cors_origins_list,
+        allow_origins=runtime_settings.cors_origins_list,
+        allow_origin_regex=runtime_settings.cors_origin_regex,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -129,15 +138,54 @@ def create_app() -> FastAPI:
             },
         )
 
+    @app.exception_handler(Exception)
+    async def handle_unexpected_error(request: Request, exc: Exception):
+        logger.error(
+            "Unhandled backend exception",
+            extra={
+                "extra_fields": {
+                    "path": request.url.path,
+                    "method": request.method,
+                    "error_type": type(exc).__name__,
+                }
+            },
+            exc_info=True,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={
+                "error": "internal_server_error",
+                "detail": "An unexpected internal error occurred. Please try again later.",
+            },
+        )
+
     app.include_router(api_router)
+
+    @app.get(
+        "/health",
+        response_model=HealthResponse,
+        tags=["Health"],
+        summary="Cloud platform health check",
+    )
+    def root_health(
+        app_settings: Settings = Depends(get_settings),
+        vector_store_service: VectorStoreService = Depends(get_vector_store_service),
+        llm_service: LLMService = Depends(get_llm_service),
+    ) -> HealthResponse:
+        return get_health(
+            settings=app_settings,
+            vector_store_service=vector_store_service,
+            llm_service=llm_service,
+        )
 
     @app.get("/", include_in_schema=False)
     def root():
         return {
-            "service": settings.app_name,
-            "version": settings.app_version,
+            "service": runtime_settings.app_name,
+            "version": runtime_settings.app_version,
             "docs": "/docs",
-            "health": "/api/health",
+            "health": "/health",
+            "api_health": "/api/health",
         }
 
     return app

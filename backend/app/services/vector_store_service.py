@@ -12,6 +12,10 @@ from langchain_chroma import Chroma
 
 from app.core.config import Settings, get_settings
 from app.core.logging import get_logger
+from app.services.kb_bootstrap import (
+    ensure_chromadb_restored,
+    verify_collection_exists_readonly,
+)
 from app.services.retriever_service import parse_job_features
 
 logger = get_logger(__name__)
@@ -32,11 +36,31 @@ class VectorStoreService:
     def _ensure_persist_dir_exists(self) -> None:
         chroma_dir = self.settings.chroma_dir_path
         sqlite_file = chroma_dir / "chroma.sqlite3"
+        if (not chroma_dir.exists() or not sqlite_file.exists()) and self.settings.chroma_auto_restore:
+            try:
+                ensure_chromadb_restored(
+                    target_dir=chroma_dir,
+                    bundle_path=self.settings.chroma_bundle_file,
+                    archive_url=self.settings.chroma_archive_url,
+                )
+            except Exception as exc:
+                raise KnowledgeBaseUnavailableError(
+                    f"Failed to restore read-only ChromaDB archive: {exc}"
+                ) from exc
+
         if not chroma_dir.exists() or not sqlite_file.exists():
             raise KnowledgeBaseUnavailableError(
                 f"ChromaDB persistence directory not found or uninitialized at '{chroma_dir}'. "
                 "Refusing to create an empty collection."
             )
+
+        try:
+            verify_collection_exists_readonly(
+                sqlite_file=sqlite_file,
+                collection_name=self.settings.chroma_collection_name,
+            )
+        except RuntimeError as exc:
+            raise KnowledgeBaseUnavailableError(str(exc)) from exc
 
     def get_vector_store(self) -> Chroma:
         """Return the single LangChain Chroma instance."""
@@ -67,6 +91,12 @@ class VectorStoreService:
             raise KnowledgeBaseUnavailableError(
                 f"ChromaDB collection '{self.settings.chroma_collection_name}' is empty (0 records). "
                 "Expected pre-indexed historical HPC workload records."
+            )
+
+        if count < self.settings.chroma_expected_min_records:
+            raise KnowledgeBaseUnavailableError(
+                f"ChromaDB collection '{self.settings.chroma_collection_name}' has {count} records, "
+                f"below expected minimum ({self.settings.chroma_expected_min_records})."
             )
 
         self._vector_store = store

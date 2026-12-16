@@ -7,11 +7,14 @@ import {
   ExternalLink,
   Info,
   LayoutDashboard,
+  Loader2,
   Menu,
   RefreshCw,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
+
+import { API_DOCS_URL } from '../api/client';
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -25,15 +28,23 @@ export default function Layout({
   activePage,
   onNavigate,
   health,
+  wakingUp = false,
   onRefreshHealth,
   children,
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const isHealthy = health?.status === 'healthy';
+  const isUnreachable = health?.status === 'unreachable';
   const chromaOk = health?.chromadb_connected;
 
-  const statusBadge = !health
+  const statusBadge = wakingUp
+    ? {
+        dot: 'bg-blue-500 animate-pulse',
+        text: 'Waking up backend...',
+        cls: 'bg-blue-50 text-blue-700 border-blue-200',
+      }
+    : !health
     ? { dot: 'bg-slate-400', text: 'Checking status...', cls: 'bg-slate-100 text-slate-600 border-slate-200' }
     : isHealthy
     ? {
@@ -46,6 +57,12 @@ export default function Layout({
         dot: 'bg-amber-500',
         text: `Degraded · LLM Unconfigured`,
         cls: 'bg-amber-50 text-amber-700 border-amber-200',
+      }
+    : isUnreachable
+    ? {
+        dot: 'bg-rose-500',
+        text: 'Backend Unreachable',
+        cls: 'bg-rose-50 text-rose-700 border-rose-200',
       }
     : {
         dot: 'bg-rose-500',
@@ -186,7 +203,7 @@ export default function Layout({
             </button>
 
             <a
-              href="/docs"
+              href={API_DOCS_URL}
               target="_blank"
               rel="noreferrer"
               className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors"
@@ -207,6 +224,14 @@ export default function Layout({
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+          {wakingUp && (
+            <div className="mb-4 flex items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs sm:text-sm text-blue-800 shadow-sm">
+              <Loader2 className="w-4 h-4 animate-spin text-blue-600 shrink-0" />
+              <span>
+                Waking up the HPMO cloud backend service (free-tier cold starts typically take 30–60 seconds)...
+              </span>
+            </div>
+          )}
           {children}
         </main>
       </div>

@@ -117,6 +117,18 @@ class LLMService:
             return bool(self.settings.llm_base_url)
         return False
 
+    def _sanitize_error_text(self, raw_message: str) -> str:
+        """Redact any configured API keys from exception text before logging or returning."""
+        sanitized = raw_message
+        for secret in (
+            self.settings.effective_llm_api_key,
+            self.settings.effective_google_api_key,
+            self.settings.effective_openai_api_key,
+        ):
+            if secret and secret in sanitized:
+                sanitized = sanitized.replace(secret, "[REDACTED]")
+        return sanitized
+
     def _build_chat_model(self) -> BaseChatModel:
         if self._chat_model is not None:
             return self._chat_model
@@ -127,7 +139,7 @@ class LLMService:
             api_key = self.settings.effective_google_api_key
             if not api_key:
                 raise LLMUnavailableError(
-                    "Google Gemini API key is not configured (set GOOGLE_API_KEY in .env)."
+                    "Google Gemini API key is not configured (set LLM_API_KEY or GOOGLE_API_KEY)."
                 )
             from langchain_google_genai import ChatGoogleGenerativeAI
 
@@ -145,7 +157,7 @@ class LLMService:
             api_key = self.settings.effective_openai_api_key
             if not api_key:
                 raise LLMUnavailableError(
-                    "OpenAI API key is not configured (set OPENAI_API_KEY in .env)."
+                    "OpenAI API key is not configured (set LLM_API_KEY or OPENAI_API_KEY)."
                 )
             from langchain_openai import ChatOpenAI
 
@@ -196,7 +208,8 @@ class LLMService:
         try:
             response = model.invoke(messages)
         except Exception as exc:
-            err_str = str(exc).upper()
+            safe_err = self._sanitize_error_text(str(exc))
+            err_str = safe_err.upper()
             logger.error(
                 "LLM invocation failed",
                 extra={
@@ -204,17 +217,17 @@ class LLMService:
                         "provider": self.settings.llm_provider,
                         "model": self.settings.llm_model,
                         "error_type": type(exc).__name__,
-                        "error": str(exc)[:300],
+                        "error": safe_err[:300],
                     }
                 },
             )
             if "DEADLINE_EXCEEDED" in err_str or "TIMEOUT" in err_str or "TIMED OUT" in err_str:
                 raise LLMTimeoutError(
-                    f"LLM request timed out after {self.settings.llm_timeout_seconds}s: {exc}"
+                    f"LLM request timed out after {self.settings.llm_timeout_seconds}s."
                 ) from exc
             raise LLMUnavailableError(
                 f"LLM provider '{self.settings.llm_provider}' ({self.settings.llm_model}) "
-                f"is currently unavailable: {exc}"
+                "is currently unavailable. Please verify API credentials/quota and retry."
             ) from exc
 
         raw_text = _stringify_content(getattr(response, "content", response))

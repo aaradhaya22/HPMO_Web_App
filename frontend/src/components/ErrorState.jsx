@@ -14,6 +14,11 @@ export default function ErrorState({
       </div>
       <h3 className="mt-4 text-lg font-semibold text-navy-900">{title}</h3>
       <p className="mt-2 text-sm text-slate-600 leading-relaxed">{message}</p>
+      {(code === 'network_error' || code === 'client_timeout') && (
+        <p className="mt-2 text-xs text-slate-500">
+          Note: Free-tier cloud backends spin down after inactivity and may take up to 60 seconds to wake up.
+        </p>
+      )}
       {code && (
         <p className="mt-2 text-xs font-mono text-slate-400">Error code: {code}</p>
       )}

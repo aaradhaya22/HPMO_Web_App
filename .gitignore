@@ -11,17 +11,21 @@ htmlcov/
 
 # Environment & secrets
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!frontend/.env.example
 
 # Node / Frontend
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
 
-# Local runtime artifacts
+# Local runtime & unpacked ChromaDB artifacts
+backend/data/chroma_db/
 backend/data/recommendations_history.db
 *.sqlite3-journal
+*.tmp
+*.bak
 logs/
 
 # OS / IDE
